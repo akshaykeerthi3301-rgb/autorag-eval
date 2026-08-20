@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 import re
 
+from langsmith import traceable
+
 from src.llm.client import LLMClient
 from src.models import NodeType, ResearchDAG, TaskNode
 
@@ -51,6 +53,7 @@ class Planner:
     def __init__(self, client: LLMClient | None = None):
         self.client = client or LLMClient()
 
+    @traceable(name="planner.plan")
     def plan(self, query: str) -> ResearchDAG:
         if not self.client.mock_mode:
             try:

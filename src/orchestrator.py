@@ -14,6 +14,8 @@ import asyncio
 import logging
 import time
 
+from langsmith import traceable
+
 from src.agents.evaluator import Evaluator
 from src.agents.planner import Planner
 from src.agents.worker import Worker
@@ -41,6 +43,7 @@ class Orchestrator:
         self.worker = worker or Worker()
         self.evaluator = evaluator or Evaluator()
 
+    @traceable(name="orchestrator.run")
     async def run(self, query: str) -> RunState:
         dag = await asyncio.to_thread(self.planner.plan, query)
         run = RunState(dag=dag)
@@ -61,6 +64,7 @@ class Orchestrator:
         run.log(event="run_complete", has_synthesis=run.synthesis is not None, had_failures=dag.has_failures())
         return run
 
+    @traceable(name="orchestrator.run_and_evaluate")
     async def run_and_evaluate(
         self, query: str, golden: GoldenQuery | None = None
     ) -> tuple[RunState, EvalReport]:
@@ -70,6 +74,7 @@ class Orchestrator:
         run.log(event="evaluated", overall_score=report.overall_score, passed=report.passed)
         return run, report
 
+    @traceable(name="orchestrator.execute_node")
     async def _execute_node(self, node: TaskNode, dag: ResearchDAG, run: RunState) -> None:
         node.status = NodeStatus.RUNNING
         node.attempts = 1

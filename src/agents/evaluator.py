@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import logging
 
+from langsmith import traceable
+
 from src.llm.client import LLMClient
 from src.models import EvalCriterion, EvalCriterionScore, EvalReport, GoldenQuery, RunState
 
@@ -31,6 +33,7 @@ class Evaluator:
         self.client = client or LLMClient()
         self.pass_threshold = pass_threshold
 
+    @traceable(name="evaluator.evaluate")
     def evaluate(self, run: RunState, golden: GoldenQuery | None = None) -> EvalReport:
         synthesis = run.synthesis or ""
         if not self.client.mock_mode:

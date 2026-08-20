@@ -14,6 +14,7 @@ import json
 import logging
 from typing import Any
 
+from langsmith.wrappers import wrap_anthropic
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from src.config import settings
@@ -33,7 +34,11 @@ class LLMClient:
         if not self.mock_mode:
             import anthropic  # imported lazily so mock-mode never requires the package at runtime
 
-            self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+            # wrap_anthropic makes every messages.create() call on this client an
+            # auto-traced LangSmith "llm" run (tokens/latency/cost included) —
+            # wherever it's invoked from. Tracing itself stays off unless the
+            # caller sets LANGSMITH_TRACING=true + LANGSMITH_API_KEY (see .env.example).
+            self._client = wrap_anthropic(anthropic.Anthropic(api_key=settings.anthropic_api_key))
 
     @retry(reraise=True, stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, min=0.5, max=4))
     def _call(self, system: str, user: str, max_tokens: int) -> str:

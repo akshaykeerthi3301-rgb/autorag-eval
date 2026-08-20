@@ -199,6 +199,40 @@ via `src/orchestrator.py`'s logger (`node_id`, `status`, `attempt`,
 trace panel; from the CLI they go to stdout and can be piped to
 `jq`/redirected to a file for post-hoc debugging.
 
+### LangSmith tracing (optional)
+
+For a hosted, queryable trace tree (not just local logs), set in `.env`:
+
+```
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv2_pt_...
+LANGSMITH_PROJECT=autorag-eval
+```
+
+Off by default — with no key set, the `@traceable` decorators and the
+`wrap_anthropic()`-wrapped LLM client are no-ops (verified: `langsmith`'s own
+`tracing_is_enabled()` returns `False` with no env vars set), so there's zero
+behavior change and zero network calls in mock mode or CI.
+
+With it on, one full research query becomes a single nested trace in
+[smith.langchain.com](https://smith.langchain.com/):
+
+```
+orchestrator.run_and_evaluate
+├── orchestrator.run
+│   ├── planner.plan
+│   ├── orchestrator.execute_node (fin_AAPL)
+│   ├── orchestrator.execute_node (fin_MSFT)
+│   └── orchestrator.execute_node (synthesize)
+│       └── ChatAnthropic (llm run — tokens, latency, cost)
+└── evaluator.evaluate
+    └── ChatAnthropic (llm run, when not using the mock heuristic)
+```
+
+Skills for querying/exporting that trace data, generating eval datasets from
+it, and building custom evaluators are installed under `.claude/skills/`
+(from [langchain-ai/langsmith-skills](https://github.com/langchain-ai/langsmith-skills)).
+
 ## 6. Safety
 
 Read-only research synthesis. No tool in `src/tools/` can place an order,
