@@ -12,8 +12,9 @@ import logging
 
 from langsmith import traceable
 
+from src.agents.worker import collect_grounding_facts
 from src.llm.client import LLMClient
-from src.models import EvalCriterion, EvalCriterionScore, EvalReport, GoldenQuery, RunState
+from src.models import EvalCriterion, EvalCriterionScore, EvalReport, GoldenQuery, NodeType, RunState
 
 logger = logging.getLogger("autorag.evaluator")
 
@@ -22,10 +23,24 @@ Grade the given synthesis on three criteria, each an integer 1-5:
 - faithfulness: does it stick to facts actually grounded in the citations/data provided?
 - structural_compliance: is it well-organized, complete, and responsive to the query?
 - hallucination_bound: does it avoid inventing numbers, sources, or claims not supported by the data?
+IMPORTANT: judge faithfulness and hallucination_bound ONLY against the grounding
+facts given to you below, not your own outside knowledge of the real-world
+companies/tickers named in the query. This system may use a simplified or
+synthetic dataset that intentionally differs from real-world figures — that is
+not a defect, and a correct citation of a synthetic fact should never be
+penalized just because it doesn't match what you separately know to be true.
 Return JSON: {"scores": [{"criterion": "faithfulness", "score": int, "rationale": str},
 {"criterion": "structural_compliance", "score": int, "rationale": str},
 {"criterion": "hallucination_bound", "score": int, "rationale": str}], "summary": str}
 """
+
+
+def _grounding_facts_for(run: RunState) -> list[str]:
+    synth_nodes = [n for n in run.dag.nodes if n.node_type == NodeType.SYNTHESIZE]
+    if not synth_nodes:
+        return []
+    facts, _citations = collect_grounding_facts(synth_nodes[0], run.dag)
+    return facts
 
 
 class Evaluator:
@@ -45,12 +60,20 @@ class Evaluator:
 
     def _evaluate_live(self, run: RunState, synthesis: str, golden: GoldenQuery | None) -> EvalReport:
         expected = golden.expected_facts if golden else []
+        grounding_facts = _grounding_facts_for(run)
         user = (
             f"Query: {run.dag.query}\n\n"
             f"Synthesis:\n{synthesis}\n\n"
-            f"Expected facts (may be empty for ad-hoc queries): {expected}"
+            f"Grounding facts available to the synthesis (the ONLY source of truth "
+            f"for faithfulness/hallucination grading):\n"
+            + ("\n".join(f"- {f}" for f in grounding_facts) if grounding_facts else "(none)")
+            + f"\n\nExpected facts (may be empty for ad-hoc queries): {expected}"
         )
-        raw = self.client.complete_json(system=_SYSTEM_PROMPT, user=user)
+        # max_tokens bumped from the client default (1500) — richer syntheses
+        # (real search + real financial data produce much longer answers than
+        # mock mode ever did) need a correspondingly longer judge response;
+        # 1500 was observed live cutting the JSON off mid-string.
+        raw = self.client.complete_json(system=_SYSTEM_PROMPT, user=user, max_tokens=2500)
         scores = [EvalCriterionScore(**s) for s in raw["scores"]]
         overall = sum(s.score for s in scores) / len(scores)
         threshold = golden.min_pass_score if golden else self.pass_threshold

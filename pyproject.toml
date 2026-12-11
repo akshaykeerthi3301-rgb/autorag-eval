@@ -6,6 +6,8 @@ requires-python = ">=3.10"
 readme = "README.md"
 dependencies = [
     "anthropic>=0.39.0",
+    "google-genai>=1.0.0",
+    "openai>=1.50.0",
     "langsmith>=0.11.0",
     "pydantic>=2.6.0",
     "streamlit>=1.38.0",

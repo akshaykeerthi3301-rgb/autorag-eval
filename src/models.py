@@ -169,6 +169,23 @@ class EvalReport(BaseModel):
         return self
 
 
+class ProviderStatus(BaseModel):
+    """Which LLM actually served one stage of a run.
+
+    Exists to fix a specific product gap: a user has no way to tell a
+    confident live answer from one served by the backup provider, or from
+    the deterministic rule-based/mock fallback — this is what the UI's
+    status badges (see app.py) render.
+    """
+
+    stage: str  # "planner" | "synthesis" | "evaluator"
+    provider: str | None = None
+    model: str | None = None
+    used_backup: bool = False
+    used_deterministic_fallback: bool = False
+    detail: str = ""
+
+
 class GoldenQuery(BaseModel):
     """One entry in the golden evaluation dataset."""
 
@@ -186,6 +203,7 @@ class RunState(BaseModel):
     synthesis: str | None = None
     eval_report: EvalReport | None = None
     logs: list[dict] = Field(default_factory=list)
+    provider_statuses: list[ProviderStatus] = Field(default_factory=list)
 
     def log(self, **fields) -> None:
         self.logs.append({"ts": time.time(), **fields})

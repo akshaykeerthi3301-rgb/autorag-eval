@@ -47,6 +47,7 @@ class Orchestrator:
     async def run(self, query: str) -> RunState:
         dag = await asyncio.to_thread(self.planner.plan, query)
         run = RunState(dag=dag)
+        run.provider_statuses.append(self.planner.client.describe("planner"))
         run.log(event="planned", dag_id=dag.id, node_count=len(dag.nodes))
 
         while not dag.is_terminal():
@@ -71,6 +72,7 @@ class Orchestrator:
         run = await self.run(query)
         report = await asyncio.to_thread(self.evaluator.evaluate, run, golden)
         run.eval_report = report
+        run.provider_statuses.append(self.evaluator.client.describe("evaluator"))
         run.log(event="evaluated", overall_score=report.overall_score, passed=report.passed)
         return run, report
 
@@ -98,6 +100,9 @@ class Orchestrator:
         else:
             node.status = NodeStatus.FAILED
             node.error = result.error
+
+        if node.node_type == NodeType.SYNTHESIZE:
+            run.provider_statuses.append(self.worker.client.describe("synthesis"))
 
         run.log(
             event="node_finished",

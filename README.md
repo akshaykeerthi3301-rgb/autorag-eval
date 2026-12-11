@@ -1,3 +1,13 @@
+---
+title: AutoRAG-Eval
+emoji: 📊
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # AutoRAG-Eval
 
 **Multi-Agent Financial Research Orchestrator with a built-in LLM-as-a-Judge evaluation harness.**
@@ -190,6 +200,22 @@ streamlit run app.py            # interactive UI
 
 Live mode: set `ANTHROPIC_API_KEY` in `.env`. Everything else is identical —
 the orchestrator and tools don't know or care whether the LLM client is mocked.
+
+### Zero-cost live mode (Gemini)
+
+No Anthropic budget needed — Google's Gemini free tier (no card required)
+works as a drop-in backend:
+
+```
+AUTORAG_LLM_PROVIDER=gemini
+GEMINI_API_KEY=...   # https://aistudio.google.com/apikey
+```
+
+`src/llm/client.py` branches on `AUTORAG_LLM_PROVIDER` for client construction
+and the raw API call only — `complete()`/`complete_json()`, and everything
+built on top of them (planner, worker synthesis, evaluator), are fully
+provider-agnostic. LangSmith tracing covers both backends
+(`wrap_anthropic`/`wrap_gemini`).
 
 ## 5. Observability
 

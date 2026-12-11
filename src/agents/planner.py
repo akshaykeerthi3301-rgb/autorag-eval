@@ -13,8 +13,10 @@ import re
 
 from langsmith import traceable
 
+from src.config import settings
 from src.llm.client import LLMClient
 from src.models import NodeType, ResearchDAG, TaskNode
+from src.tools.financial_data import SUPPORTED_METRICS, SUPPORTED_TICKERS
 
 logger = logging.getLogger("autorag.planner")
 
@@ -30,20 +32,47 @@ _METRIC_KEYWORDS: dict[str, list[str]] = {
     "net_margin_pct": ["margin", "profitability"],
     "eps_usd": ["eps", "earnings per share"],
     "debt_to_equity": ["debt-to-equity", "debt to equity", "leverage", "debt"],
+    "ebitda_billion_usd": ["ebitda"],
 }
 
 _GROWTH_KEYWORDS = ["growth", "yoy", "year-over-year", "trend", "trajectory", "change"]
 _QUALITATIVE_KEYWORDS = ["risk", "commentary", "strategy", "outlook", "narrative", "why"]
 
-_SYSTEM_PROMPT = """You are the Planner agent in a financial research system.
+def _system_prompt() -> str:
+    if settings.data_source == "sec_edgar":
+        ticker_rule = (
+            "ticker MUST be the company's real, standard US stock ticker symbol "
+            "(e.g. AAPL, MSFT, GOOGL, AMZN) — any ticker SEC EDGAR tracks works, "
+            "not just a fixed list"
+        )
+        if settings.international_data_source != "none":
+            ticker_rule += (
+                ". Non-US companies are ALSO supported — use the company name or an "
+                "exchange-suffixed ticker (e.g. BHARTIARTL.NS for NSE, BHARTIARTL.BO for BSE). "
+                "For non-US tickers only: fiscal_years is ignored (only a current trailing-twelve-month "
+                "figure is available, never a specific fiscal year), and ebitda_billion_usd is NOT "
+                "available at all"
+            )
+    else:
+        ticker_rule = f"ticker MUST be one of: {list(SUPPORTED_TICKERS)}"
+    return f"""You are the Planner agent in a financial research system.
 Decompose the user's query into a DAG of subtasks. Return JSON with this shape:
-{"nodes": [{"id": str, "description": str, "node_type": "search"|"financial_data"|"calculate"|"synthesize",
-"tool_input": object, "depends_on": [str]}]}
+{{"nodes": [{{"id": str, "description": str, "node_type": "search"|"financial_data"|"calculate"|"synthesize",
+"tool_input": object, "depends_on": [str]}}]}}
 Rules:
-- financial_data tool_input needs {"ticker": str, "metric": str, "fiscal_years": [int]}
-- search tool_input needs {"query": str, "max_results": int}
-- calculate tool_input needs {"expression": str}
-- synthesize tool_input can be {}
+- financial_data tool_input needs {{"ticker": str, "metric": str, "fiscal_years": [int]}}.
+  {ticker_rule}
+  metric MUST be exactly one of: {list(SUPPORTED_METRICS)} (no other spelling — e.g. use
+  "revenue_billion_usd" not "revenue", "eps_usd" not "eps")
+- search tool_input needs {{"query": str, "max_results": int}}
+- calculate tool_input needs {{"expression": str}}. The expression is evaluated by a
+  SAFE ARITHMETIC-ONLY parser: it accepts numeric literals and +-*/** only — NEVER a
+  reference to another node's id or a variable name (e.g. "revenue_2024 - revenue_2022"
+  is INVALID and will fail, since you don't know those values yet at planning time).
+  For a growth/change calculation between two financial_data dependencies, set
+  expression to exactly the literal string "auto_growth" — the Worker resolves the
+  actual numbers from those dependencies' results automatically at execution time.
+- synthesize tool_input can be {{}}
 - Exactly one terminal node with node_type "synthesize" that depends_on every other node id.
 - Keep the DAG under 8 nodes.
 """
@@ -63,7 +92,7 @@ class Planner:
         return self._plan_rule_based(query)
 
     def _plan_live(self, query: str) -> ResearchDAG:
-        raw = self.client.complete_json(system=_SYSTEM_PROMPT, user=query)
+        raw = self.client.complete_json(system=_system_prompt(), user=query)
         nodes = [TaskNode(**n) for n in raw["nodes"]]
         return ResearchDAG(query=query, nodes=nodes)
 
